@@ -102,8 +102,8 @@ export component AppWindow inherits Window {
             if !is-big: Button {
                 height: 60px;
                 width: 60px;
-                x: parent.width - 65px;
-                y: 5px; 
+                x: parent.width - 70px;
+                y: 10px; 
                 text: "<-";
                 clicked => {
                     root.show-details = false;
@@ -158,7 +158,7 @@ export component AppWindow inherits Window {
                         cross-axis-alignment: start;
                         for entry in root.games[root.selected-index].modlist: HorizontalLayout {
                             Rectangle {
-                                width: entry.depth * 16px;
+                                width: entry.depth * 16px + 4px;
                                 height: 1px;
                                 vertical-stretch: 0;
                             }
