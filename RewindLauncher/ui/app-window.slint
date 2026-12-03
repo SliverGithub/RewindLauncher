@@ -1,4 +1,4 @@
-import { HorizontalBox, VerticalBox, ListView, Button, ScrollView } from "std-widgets.slint";
+import { HorizontalBox, VerticalBox, ListView, Button, ScrollView, LineEdit } from "std-widgets.slint";
 
 export struct modentry {
     name: string,
@@ -16,8 +16,8 @@ export struct gamedata {
 
 export component AppWindow inherits Window {
     title: "Rewind Launcher";
-    min-width: 600px;
     min-height: 400px;
+    min-width: 600px;
     in property <[gamedata]> games;
     in-out property <bool> show-details: false;
     in-out property <int> selected-index: -1;
@@ -31,45 +31,59 @@ export component AppWindow inherits Window {
         x: 0px;
         width: root.is-big ? 340px : root.width;
         visible: root.is-big || !root.show-details;
+        // LineEdit {} future filtering implement here
         ListView {
             for game[idx] in root.games: Rectangle {
-                height: is-big ? 30px : 60px;
-                HorizontalBox {
-                    alignment: stretch;
-                    TouchArea {
-                        clicked => {
-                            root.selected-index = idx;
-                            root.show-details = true;
-                            root.game-selected(idx);
-                        }
+                height: is-big ? 60px : 80px;
+                width: parent.width;
+                // It's dangerous to debug this code alone. Take this background: #ff0000;
+                //horizontal-scrollbar-policy: always-off;
+
+                TouchArea {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    clicked => {
+                        root.selected-index = idx;
+                        root.show-details = true;
+                        root.game-selected(idx);
+                    }
+                }
+
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+
+                    HorizontalBox {
                         HorizontalBox {
-                            HorizontalBox {
-                                alignment: start;
-                                Image {
-                                    source: game.icon;
-                                    width: is-big ? 26px : 44px;
-                                    height: is-big ? 26px : 44px;
-                                    image-fit: contain;
+                            alignment: start;
+                            Image {
+                                source: game.icon;
+                                width: is-big ? 26px : 44px;
+                                height: is-big ? 26px : 44px;
+                                image-fit: contain;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: game.name;
+                                    font-weight: is-big ? 400 : 700;
                                 }
-                                VerticalBox {
-                                    alignment: center;
-                                    Text {
-                                        text: game.name;
-                                        font-weight: is-big ? 400 : 700;
-                                    }
-                                    if !is-big: Text {
-                                        text: game.publisher + " - " + (game.version == 0 ? "Unknown Version" : "v" + game.version);
-                                        color: #888888;
-                                        font-size: 12px;
-                                    }
+                                if !is-big: Text {
+                                    text: game.publisher + " - " + (game.version == 0 ? "Unknown Version" : "v" + game.version);
+                                    color: #888888;
+                                    font-size: 12px;
                                 }
                             }
-                            if !is-big: Button {
-                                text: "Patch!";
-                                enabled: !patching;
-                                clicked => {
-                                    root.patch-clicked(idx);
-                                }
+                        }
+                        if !is-big: Button {
+                            text: "Patch!";
+                            enabled: !patching;
+                            clicked => {
+                                root.patch-clicked(idx);
                             }
                         }
                     }

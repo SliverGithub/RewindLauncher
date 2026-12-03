@@ -365,6 +365,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             });
         }
     });
+    ui.on_game_selected(|idx| eprintln!("game-selected {idx}"));
     ui.on_patch_clicked(move |idx| {
         if busy.swap(true, Ordering::SeqCst) {
             return;
