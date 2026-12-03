@@ -181,7 +181,10 @@ struct UpdateInfo {
 fn read_meta(zip_path: &Path) -> Option<Meta> {
     let mut zip = ZipArchive::new(File::open(zip_path).ok()?).ok()?;
     let mut yaml = String::new();
-    zip.by_name("meta.yaml").ok()?.read_to_string(&mut yaml).ok()?;
+    zip.by_name("meta.yaml")
+        .ok()?
+        .read_to_string(&mut yaml)
+        .ok()?;
     rust_yaml::from_str(&yaml).ok()
 }
 
@@ -243,7 +246,10 @@ fn recover_packages(root: &Path) {
         .filter_map(Result::ok)
     {
         let path = entry.path();
-        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         if !file.to_ascii_lowercase().ends_with(".zip.old") {
             continue;
         }
@@ -289,11 +295,7 @@ fn update_packages(sources: &[PathBuf]) -> Vec<(usize, PathBuf)> {
 /// Reads `script.lua` out of the package and runs it with a `game` table
 /// (name, publisher, package path) available to the script.
 /// shortcut: opens the folder dialog from a worker thread; macOS needs it on the main thread
-fn execute_script(
-    zip_path: &Path,
-    script_name: &str,
-    game_name: &str,
-) -> Result<(), Box<dyn Error>> {
+fn execute_script(zip_path: &Path, script_name: &str) -> Result<(), Box<dyn Error>> {
     if script_name.is_empty() {
         return Err(format!("{} has no script.lua", zip_path.display()).into());
     }
@@ -304,13 +306,37 @@ fn execute_script(
 
     let lua = Lua::new();
     let game_table = lua.create_table()?;
-    let gamepath = FileDialog::new()
-        .set_title(format!("Pick the game folder for {game_name}"))
-        .pick_folder();
+    let pick_folder = lua.create_function(|_, title: String| {
+        Ok(FileDialog::new()
+            .set_title(title)
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned()))
+    })?;
+    let pick_file = lua.create_function(|_, title: String| {
+        Ok(FileDialog::new()
+            .set_title(title)
+            .pick_file()
+            .map(|p| p.to_string_lossy().into_owned()))
+    })?;
+    let pick_folders = lua.create_function(|_, title: String| {
+        Ok(FileDialog::new().set_title(title).pick_folders().map(|paths| {
+            paths
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        }))
+    })?;
+    let pick_files = lua.create_function(|_, title: String| {
+        Ok(FileDialog::new().set_title(title).pick_files().map(|paths| {
+            paths
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        }))
+    })?;
     game_table.set("package", zip_path.to_string_lossy().as_ref())?;
-    game_table.set("game_path", gamepath)?;
     let pkg_path = zip_path.to_path_buf();
-    let read_file_fn = lua.create_function(move |lua, entry_name: String| {
+    let read_package_file = lua.create_function(move |lua, entry_name: String| {
         let mut archive = match File::open(&pkg_path)
             .and_then(|f| ZipArchive::new(f).map_err(std::io::Error::other))
         {
@@ -328,8 +354,12 @@ fn execute_script(
         let bytes = lua.create_string(&buf)?;
         Ok((mlua::Value::String(bytes), None))
     })?;
-    game_table.set("read_file", read_file_fn)?;
+    game_table.set("read_file", read_package_file)?;
     lua.globals().set("game", game_table)?;
+    lua.globals().set("pick_folder", pick_folder)?;
+    lua.globals().set("pick_file", pick_file)?;
+    lua.globals().set("pick_folders", pick_folders)?;
+    lua.globals().set("pick_files", pick_files)?;
     lua.load(&source).set_name(script_name).exec()?;
     Ok(())
 }
@@ -383,7 +413,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let ui_handle = ui_handle.clone();
         let busy = busy.clone();
         std::thread::spawn(move || {
-            if let Err(e) = execute_script(&zip, &script, &name) {
+            if let Err(e) = execute_script(&zip, &script) {
                 eprintln!("patch failed for {name}: {e}");
             }
             let _ = ui_handle.upgrade_in_event_loop(|ui| ui.set_patching(false));
