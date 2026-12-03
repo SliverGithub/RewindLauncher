@@ -35,13 +35,11 @@ export component AppWindow inherits Window {
         ListView {
             for game[idx] in root.games: Rectangle {
                 height: is-big ? 60px : 80px;
-                width: parent.width;
+                // width: parent.width;
                 // It's dangerous to debug this code alone. Take this background: #ff0000;
                 //horizontal-scrollbar-policy: always-off;
 
                 TouchArea {
-                    x: 0;
-                    y: 0;
                     width: parent.width;
                     height: parent.height;
                     clicked => {
@@ -52,14 +50,11 @@ export component AppWindow inherits Window {
                 }
 
                 Rectangle {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
                     height: parent.height;
-
                     HorizontalBox {
                         HorizontalBox {
                             alignment: start;
+                            horizontal-stretch: 1;
                             Image {
                                 source: game.icon;
                                 width: is-big ? 26px : 44px;
@@ -70,17 +65,22 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 Text {
                                     text: game.name;
+                                    wrap: word-wrap;
+                                    overflow: elide;
                                     font-weight: is-big ? 400 : 700;
                                 }
                                 if !is-big: Text {
                                     text: game.publisher + " - " + (game.version == 0 ? "Unknown Version" : "v" + game.version);
                                     color: #888888;
+                                    wrap: word-wrap;
+                                    overflow: elide;
                                     font-size: 12px;
                                 }
                             }
                         }
-                        if !is-big: Button {
+                        if !is-big : Button {
                             text: "Patch!";
+                            height: parent.height - 30px;
                             enabled: !patching;
                             clicked => {
                                 root.patch-clicked(idx);
@@ -97,6 +97,16 @@ export component AppWindow inherits Window {
             x: root.is-big ? 340px : 0px;
             width: root.is-big ? root.width - 340px : root.width;
             visible: root.show-details && root.selected-index >= 0 && root.selected-index < root.games.length;
+            if !is-big: Button {
+                height: 60px;
+                width: 60px;
+                x: 5px;
+                y: 5px; 
+                text: "<-";
+                clicked => {
+                    root.show-details = false;
+                }
+            }
             VerticalBox {
                 padding: 20px;
                 spacing: 12px;
@@ -104,13 +114,6 @@ export component AppWindow inherits Window {
                 HorizontalBox {
                     alignment: start;
                     spacing: 12px;
-
-                    Button {
-                        text: "Back";
-                            clicked => {
-                            root.show-details = false;
-                            }
-                    }
 
                     Image {
                         source: root.games[root.selected-index].icon;
@@ -124,12 +127,16 @@ export component AppWindow inherits Window {
 
                         Text {
                             text: root.games[root.selected-index].name;
+                            wrap: word-wrap;
+                            overflow: elide;
                             font-size: 20px;
                             font-weight: 700;
                         }
 
                         Text {
                             text: root.games[root.selected-index].publisher;
+                            wrap: word-wrap;
+                            overflow: elide;
                             color: #888888;
                             font-size: 14px;
                         }
@@ -162,10 +169,9 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-
+                
                 HorizontalBox {
                     alignment: start;
-
                     Button {
                         text: "Patch!";
                         enabled: !patching;
