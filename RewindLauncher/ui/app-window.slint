@@ -64,8 +64,10 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 Text {
+                                    vertical-alignment: is-big? center: top;
                                     text: game.name;
-                                    wrap: word-wrap;
+                                    max-lines: 1;
+                                    wrap: char-wrap;
                                     overflow: elide;
                                     font-weight: is-big ? 400 : 700;
                                 }
@@ -100,7 +102,7 @@ export component AppWindow inherits Window {
             if !is-big: Button {
                 height: 60px;
                 width: 60px;
-                x: 5px;
+                x: parent.width - 65px;
                 y: 5px; 
                 text: "<-";
                 clicked => {
@@ -149,18 +151,17 @@ export component AppWindow inherits Window {
                 }
 
                 ScrollView {
-
                     VerticalBox {
+                        padding: 0px;
                         spacing: 0px;
-
-                        for entry in root.games[root.selected-index].modlist: HorizontalBox {
-                            alignment: start;
-                            spacing: 0px;
-
+                        alignment: start;
+                        cross-axis-alignment: start;
+                        for entry in root.games[root.selected-index].modlist: HorizontalLayout {
                             Rectangle {
                                 width: entry.depth * 16px;
+                                height: 1px;
+                                vertical-stretch: 0;
                             }
-
                             Text {
                                 text: "• " + entry.name;
                                 horizontal-stretch: 1;
@@ -171,7 +172,7 @@ export component AppWindow inherits Window {
                 }
                 
                 HorizontalBox {
-                    alignment: start;
+                    alignment: end;
                     Button {
                         text: "Patch!";
                         enabled: !patching;
