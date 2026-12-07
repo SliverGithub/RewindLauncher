@@ -1,5 +1,5 @@
-name: Not GTA6
-publisher: Not Rockstar
+name: Test Package
+publisher: Rewind Team
 modlist:
   - some modloader idk
   - Graphics:

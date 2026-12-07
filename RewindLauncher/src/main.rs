@@ -8,8 +8,9 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
 };
 
@@ -292,10 +293,58 @@ fn update_packages(sources: &[PathBuf]) -> Vec<(usize, PathBuf)> {
     updated
 }
 
+/// Where a running `prompt` waits for the Slint popup to report a click.
+type PromptAnswer = Arc<Mutex<Option<mpsc::Sender<Option<usize>>>>>;
+
+/// The other end of that click: `prompt_open` puts the receiver here, `prompt_wait` takes it.
+type PromptSlot = Arc<Mutex<Option<mpsc::Receiver<Option<usize>>>>>;
+
+/// Shows the prompt and stores the click receiver for `prompt_wait`; does not block.
+fn open_prompt(
+    ui: &slint::Weak<AppWindow>,
+    pending: &PromptAnswer,
+    slot: &PromptSlot,
+    (title, btn, content, x, y): (String, String, String, i32, i32),
+) -> mlua::Result<()> {
+    let (tx, rx) = mpsc::channel();
+    *pending.lock().unwrap() = Some(tx);
+    *slot.lock().unwrap() = Some(rx);
+    ui.upgrade_in_event_loop(move |ui| {
+        ui.set_prompt_title(title.as_str().into());
+        ui.set_prompt_button(btn.as_str().into());
+        ui.set_prompt_content(content.as_str().into());
+        ui.set_prompt_width(x.max(160) as f32);
+        ui.set_prompt_height(y.max(80) as f32);
+        ui.set_prompt_steps(ModelRc::default());
+        ui.set_prompt_visible(true);
+        ui.set_prompt_button_enabled(false);
+    })
+    .map_err(|e| mlua::Error::RuntimeError(e.to_string()))
+}
+
+fn wait_prompt(slot: &PromptSlot) -> Option<usize> {
+    let rx = slot.lock().unwrap().take()?;
+    rx.recv().unwrap_or(None)
+}
+
+fn step_state(state: &str) -> i32 {
+    match state {
+        "running" => 1,
+        "done" => 2,
+        "failed" => 3,
+        _ => 0,
+    }
+}
+
 /// Reads `script.lua` out of the package and runs it with a `game` table
 /// (name, publisher, package path) available to the script.
 /// shortcut: opens the folder dialog from a worker thread; macOS needs it on the main thread
-fn execute_script(zip_path: &Path, script_name: &str) -> Result<(), Box<dyn Error>> {
+fn execute_script(
+    zip_path: &Path,
+    script_name: &str,
+    ui: slint::Weak<AppWindow>,
+    pending: PromptAnswer,
+) -> Result<(), Box<dyn Error>> {
     if script_name.is_empty() {
         return Err(format!("{} has no script.lua", zip_path.display()).into());
     }
@@ -319,21 +368,92 @@ fn execute_script(zip_path: &Path, script_name: &str) -> Result<(), Box<dyn Erro
             .map(|p| p.to_string_lossy().into_owned()))
     })?;
     let pick_folders = lua.create_function(|_, title: String| {
-        Ok(FileDialog::new().set_title(title).pick_folders().map(|paths| {
-            paths
-                .into_iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-        }))
+        Ok(FileDialog::new()
+            .set_title(title)
+            .pick_folders()
+            .map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            }))
     })?;
     let pick_files = lua.create_function(|_, title: String| {
-        Ok(FileDialog::new().set_title(title).pick_files().map(|paths| {
-            paths
-                .into_iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-        }))
+        Ok(FileDialog::new()
+            .set_title(title)
+            .pick_files()
+            .map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            }))
     })?;
+    let slot: PromptSlot = Arc::default();
+    let lua_err = |e: slint::EventLoopError| mlua::Error::RuntimeError(e.to_string());
+    let prompt_open = {
+        let (ui, pending, slot) = (ui.clone(), pending.clone(), slot.clone());
+        lua.create_function(move |_, args: (String, String, String, i32, i32)| {
+            open_prompt(&ui, &pending, &slot, args)
+        })?
+    };
+    let prompt_blocking = {
+        let (ui, pending, slot) = (ui.clone(), pending.clone(), slot.clone());
+        lua.create_function(move |_, args: (String, String, String, i32, i32)| {
+            open_prompt(&ui, &pending, &slot, args)?;
+            Ok(wait_prompt(&slot))
+        })?
+    };
+    let prompt_wait = {
+        let slot = slot.clone();
+        lua.create_function(move |_, ()| Ok(wait_prompt(&slot)))?
+    };
+    let prompt_text = {
+        let ui = ui.clone();
+        lua.create_function(move |_, content: String| {
+            ui.upgrade_in_event_loop(move |ui| ui.set_prompt_content(content.as_str().into()))
+                .map_err(lua_err)
+        })?
+    };
+    let prompt_steps = {
+        let ui = ui.clone();
+        lua.create_function(move |_, steps: Vec<String>| {
+            ui.upgrade_in_event_loop(move |ui| {
+                let rows = steps
+                    .into_iter()
+                    .map(|name| stepentry {
+                        name: name.into(),
+                        state: 0,
+                    })
+                    .collect::<Vec<_>>();
+                ui.set_prompt_steps(ModelRc::from(Rc::new(VecModel::from(rows))));
+            })
+            .map_err(lua_err)
+        })?
+    };
+    let prompt_step = {
+        let ui = ui.clone();
+        lua.create_function(move |_, (index, state): (usize, String)| {
+            ui.upgrade_in_event_loop(move |ui| {
+                let Some(row) = index.checked_sub(1) else {
+                    return;
+                };
+                let model = ui.get_prompt_steps();
+                if let Some(mut step) = model.row_data(row) {
+                    step.state = step_state(&state);
+                    model.set_row_data(row, step);
+                }
+            })
+            .map_err(lua_err)
+        })?
+    };
+    let prompt_finished = {
+        let ui = ui.clone();
+        lua.create_function(move |_, finished: bool| {
+            ui.upgrade_in_event_loop(move |ui| ui.set_prompt_button_enabled(finished))
+                .map_err(lua_err)
+        })?
+    };
     game_table.set("package", zip_path.to_string_lossy().as_ref())?;
     let pkg_path = zip_path.to_path_buf();
     let read_package_file = lua.create_function(move |lua, entry_name: String| {
@@ -360,6 +480,13 @@ fn execute_script(zip_path: &Path, script_name: &str) -> Result<(), Box<dyn Erro
     lua.globals().set("pick_file", pick_file)?;
     lua.globals().set("pick_folders", pick_folders)?;
     lua.globals().set("pick_files", pick_files)?;
+    lua.globals().set("prompt", prompt_blocking)?;
+    lua.globals().set("prompt_open", prompt_open)?;
+    lua.globals().set("prompt_wait", prompt_wait)?;
+    lua.globals().set("prompt_text", prompt_text)?;
+    lua.globals().set("prompt_steps", prompt_steps)?;
+    lua.globals().set("prompt_step", prompt_step)?;
+    lua.globals().set("prompt_finished", prompt_finished)?;
     lua.load(&source).set_name(script_name).exec()?;
     Ok(())
 }
@@ -381,6 +508,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     ));
     ui.set_games(ModelRc::from(games.clone()));
     let busy = Arc::new(AtomicBool::new(false));
+    let pending_prompt: PromptAnswer = Arc::default();
+    let prompt_answer = pending_prompt.clone();
+    ui.on_prompt_answered(move |idx| {
+        if let Some(tx) = prompt_answer.lock().unwrap().take() {
+            let _ = tx.send((idx >= 0).then_some(idx as usize));
+        }
+    });
     let ui_handle = ui.as_weak();
 
     let update_ui = ui_handle.clone();
@@ -411,12 +545,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             ui.set_patching(true);
         }
         let ui_handle = ui_handle.clone();
+        let pending_prompt = pending_prompt.clone();
         let busy = busy.clone();
         std::thread::spawn(move || {
-            if let Err(e) = execute_script(&zip, &script) {
+            if let Err(e) = execute_script(&zip, &script, ui_handle.clone(), pending_prompt) {
                 eprintln!("patch failed for {name}: {e}");
             }
-            let _ = ui_handle.upgrade_in_event_loop(|ui| ui.set_patching(false));
+            let _ = ui_handle.upgrade_in_event_loop(|ui| {
+                ui.set_patching(false);
+                ui.set_prompt_visible(false);
+            });
             busy.store(false, Ordering::SeqCst);
         });
     });
