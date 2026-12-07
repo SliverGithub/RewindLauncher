@@ -304,17 +304,14 @@ fn open_prompt(
     ui: &slint::Weak<AppWindow>,
     pending: &PromptAnswer,
     slot: &PromptSlot,
-    (title, btn, content, x, y): (String, String, String, i32, i32),
+    (title, content): (String, String),
 ) -> mlua::Result<()> {
     let (tx, rx) = mpsc::channel();
     *pending.lock().unwrap() = Some(tx);
     *slot.lock().unwrap() = Some(rx);
     ui.upgrade_in_event_loop(move |ui| {
         ui.set_prompt_title(title.as_str().into());
-        ui.set_prompt_button(btn.as_str().into());
         ui.set_prompt_content(content.as_str().into());
-        ui.set_prompt_width(x.max(160) as f32);
-        ui.set_prompt_height(y.max(80) as f32);
         ui.set_prompt_steps(ModelRc::default());
         ui.set_prompt_visible(true);
         ui.set_prompt_button_enabled(false);
@@ -393,13 +390,13 @@ fn execute_script(
     let lua_err = |e: slint::EventLoopError| mlua::Error::RuntimeError(e.to_string());
     let prompt_open = {
         let (ui, pending, slot) = (ui.clone(), pending.clone(), slot.clone());
-        lua.create_function(move |_, args: (String, String, String, i32, i32)| {
+        lua.create_function(move |_, args: (String, String)| {
             open_prompt(&ui, &pending, &slot, args)
         })?
     };
     let prompt_blocking = {
         let (ui, pending, slot) = (ui.clone(), pending.clone(), slot.clone());
-        lua.create_function(move |_, args: (String, String, String, i32, i32)| {
+        lua.create_function(move |_, args: (String, String)| {
             open_prompt(&ui, &pending, &slot, args)?;
             Ok(wait_prompt(&slot))
         })?

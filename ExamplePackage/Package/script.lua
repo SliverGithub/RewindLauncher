@@ -1,4 +1,4 @@
-prompt_open("Installing", "Close", "Starting...", 360, 260)
+prompt_open("Installing", "Starting...")
 prompt_steps({"Pick game folder", "Copy files", "Patch executable"})
 prompt_step(1, "running")
 local dir = pick_folder("Game folder")

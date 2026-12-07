@@ -34,9 +34,6 @@ export component AppWindow inherits Window {
     callback prompt-answered(int);
     in-out property <bool> prompt-visible: false;
     in-out property <string> prompt-title: "";
-    in-out property <string> prompt-button: "";
-    in-out property <length> prompt-width: 320px;
-    in-out property <length> prompt-height: 160px;
     in-out property <string> prompt-content: "";
     in-out property <bool> prompt-button-enabled: false;
     in-out property <[stepentry]> prompt-steps;
@@ -206,8 +203,8 @@ export component AppWindow inherits Window {
         background: #00000080;
         TouchArea { clicked => {} } // swallow clicks on the dimmed page
         Rectangle {
-            width: root.prompt-width;
-            height: root.prompt-height;
+            width: 320px;
+            height: 400px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: #202020;
@@ -215,7 +212,7 @@ export component AppWindow inherits Window {
             VerticalBox {
                 padding: 16px;
                 spacing: 12px;
-                alignment: space-between;
+                alignment: start;
                 Text {
                     text: root.prompt-title;
                     color: white;
@@ -230,6 +227,9 @@ export component AppWindow inherits Window {
                     horizontal-alignment: center;
                     font-weight: 500;
                 }
+                ScrollView {
+                    vertical-stretch: 1;
+                    height: 260px;
                 if root.prompt-steps.length > 0: VerticalLayout {
                     spacing: 6px;
                     for step in root.prompt-steps: HorizontalLayout {
@@ -270,10 +270,10 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                             horizontal-stretch: 1;
                         }
-                    }
+                    }}
                 }
                 Button {
-                    text: root.prompt-button;
+                    text: "Close";
                     enabled: root.prompt-button-enabled;
                     clicked => {
                         root.prompt-visible = false;
