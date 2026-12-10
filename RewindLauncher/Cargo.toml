@@ -11,11 +11,14 @@ mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 rfd = "0.18.0"
 rust-yaml = { version = "1.1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
-slint = "1.19.0"
+slint = { version = "1.19.0", features = ["unstable-winit-030"] }
 ureq = "3"
 walkdir = "2.5.1"
 wincompatlib = "0.7.7"
 zip = "9.8.2"
+
+[patch.crates-io]
+winit = { git = "https://github.com/crmne/winit", rev = "7a962fd46470a137d9a7a1945bf5b5d0b95a002c" }
 
 [build-dependencies]
 slint-build = "1.19.0"

@@ -1,4 +1,4 @@
-import { HorizontalBox, VerticalBox, ListView, Button, ScrollView, LineEdit, Spinner } from "std-widgets.slint";
+import { HorizontalBox, VerticalBox, ListView, Button, ScrollView, LineEdit, Spinner, Palette } from "std-widgets.slint";
 
 export struct modentry {
     name: string,
@@ -30,6 +30,8 @@ export component AppWindow inherits Window {
     property <bool> is-big: self.width >= 800px && self.height >= 800px;
     callback game-selected(int);
     callback patch-clicked(int);
+    // Tells the host to open a file dialog for a package.
+    callback pick-package();
     // Lua prompt popup (replaces the old egui dialog)
     callback prompt-answered(int);
     in-out property <bool> prompt-visible: false;
@@ -37,20 +39,55 @@ export component AppWindow inherits Window {
     in-out property <string> prompt-content: "";
     in-out property <bool> prompt-button-enabled: false;
     in-out property <[stepentry]> prompt-steps;
+    // Package install prompt, kept separate from the patch prompt above.
+    in-out property <bool> prompt-install-visible: false;
+    in-out property <string> prompt-install-title: "";
+    in-out property <string> prompt-install-content: "";
+    in-out property <bool> prompt-install-button-enabled: false;
     // Page 1: Game list, built once for both layouts. Resizing only changes its
     // width, so rows, icons and scroll position are reused, never regenerated.
     Rectangle {
         x: 0px;
         width: root.is-big ? 340px : root.width;
         visible: root.is-big || !root.show-details;
-        // LineEdit {} future filtering implement here
-        ListView {
-            for game[idx] in root.games: Rectangle {
-                height: is-big ? 60px : 80px;
+        droparea := DropArea{
+        VerticalBox {
+            HorizontalLayout {
+                x: 30px;
+                LineEdit {
+                    height: 30px;
+                    width: parent.width - 55px;
+                    placeholder-text: "Search";
+                }
+                Rectangle { //spacer
+                    width: 5px;
+                    height: 30px;
+                }
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    background: Palette.control-background;
+                    border-radius: 4px;
+                    TouchArea {
+                        clicked =>{
+                            root.pick-package();
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            text: "+";
+                            font-weight: 700;
+                            font-size: 16px;
+                        }
+                    }
+                }
+            }
+            ListView {
+                for game[idx] in root.games: Rectangle {
+                height: is-big ? 40px : 60px;
                 // width: parent.width;
-                // It's dangerous to debug this code alone. Take this background: #ff0000;
-                //horizontal-scrollbar-policy: always-off;
-
+                // background: #ff0000;// It's dangerous to debug this code alone. Take this
+                // horizontal-scrollbar-policy: always-off;
                 TouchArea {
                     width: parent.width;
                     height: parent.height;
@@ -65,13 +102,20 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     HorizontalBox {
                         HorizontalBox {
+                            y: -7px;
                             alignment: start;
                             horizontal-stretch: 1;
-                            Image {
-                                source: game.icon;
+                            Rectangle {
                                 width: is-big ? 26px : 44px;
                                 height: is-big ? 26px : 44px;
-                                image-fit: contain;
+                                clip: true;
+                                border-radius: 4px;
+                                Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: game.icon;
+                                    image-fit: cover;
+                                }
                             }
                             VerticalLayout {
                                 alignment: center;
@@ -104,6 +148,8 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        }
+        }
     }
 
     // Page 2: Selected game full info, beside the list on wide windows
@@ -111,48 +157,77 @@ export component AppWindow inherits Window {
             x: root.is-big ? 340px : 0px;
             width: root.is-big ? root.width - 340px : root.width;
             visible: root.show-details && root.selected-index >= 0 && root.selected-index < root.games.length;
-            if !is-big: Button {
-                height: 60px;
-                width: 60px;
-                x: parent.width - 70px;
-                y: 10px; 
-                text: "<-";
-                clicked => {
-                    root.show-details = false;
+            background: Palette.background.darker(0.2);
+            border-bottom-left-radius: is-big ? 16px : 0px;
+            border-top-left-radius: is-big ? 16px : 0px;
+            if !is-big: Rectangle {
+                width: 40px;
+                height: 40px;
+                x: parent.width - 50px;
+                y: 10px;
+                background: Palette.control-background;
+                border-radius: 4px;
+                TouchArea {
+                    clicked =>{
+                        root.show-details=false;
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        text: "<-";
+                        font-weight: 700;
+                        font-size: 16px;
+                    }
                 }
             }
+            // if !is-big: Button {
+            //     height: 60px;
+            //     width: 60px;
+            //     x: parent.width - 70px;
+            //     y: 10px; 
+            //     text: "<-";
+            //     clicked => {
+            //         root.show-details = false;
+            //     }
+            // }
             VerticalBox {
-                padding: 20px;
-                spacing: 12px;
-
+                padding: 15px;
+                spacing: 0px;
                 HorizontalBox {
                     alignment: start;
                     spacing: 12px;
-
-                    Image {
-                        source: root.games[root.selected-index].icon;
+                    Rectangle {
                         width: 64px;
                         height: 64px;
-                        image-fit: contain;
-                    }
-
-                    VerticalBox {
-                        alignment: center;
-
-                        Text {
-                            text: root.games[root.selected-index].name;
-                            wrap: word-wrap;
-                            overflow: elide;
-                            font-size: 20px;
-                            font-weight: 700;
+                        clip: true;
+                        border-radius: 4px;
+                        Image {
+                            source: root.games[root.selected-index].icon;
+                            width: 64px;
+                            height: 64px;
+                            image-fit: contain;
                         }
+                    }
+                    Rectangle {
+                        y: -4px;
+                        VerticalBox {
+                            alignment: center;
+                            Text {
+                                text: root.games[root.selected-index].name;
+                                wrap: char-wrap;
+                                overflow: elide;
+                                max-lines: 1;
+                                font-size: 30px;
+                                font-weight: 700;
+                            }
 
-                        Text {
-                            text: root.games[root.selected-index].publisher;
-                            wrap: word-wrap;
-                            overflow: elide;
-                            color: #888888;
-                            font-size: 14px;
+                            Text {
+                                text: root.games[root.selected-index].publisher;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                color: #888888;
+                                font-size: 14px;
+                            }
                         }
                     }
                 }
@@ -160,9 +235,11 @@ export component AppWindow inherits Window {
                 Text {
                     text: "Included Mods:";
                     font-weight: 700;
+                    x: 32px;
                 }
 
                 ScrollView {
+                    x: 32px;
                     VerticalBox {
                         padding: 0px;
                         spacing: 0px;
@@ -278,6 +355,50 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.prompt-visible = false;
                         root.prompt-answered(0);
+                    }
+                }
+            }
+        }
+    }
+    if root.prompt-install-visible: Rectangle{
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+        TouchArea { clicked => {} }
+        Rectangle {
+            width: self.preferred-width;
+            // height: 400px;
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #202020;
+            border-radius: 8px;
+            VerticalBox {
+                padding: 16px;
+                spacing: 12px;
+                alignment: space-between;
+                Text {
+                    text: root.prompt-install-title;
+                    color: white;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    font-weight: 700;
+                    font-size: 20px;
+                }
+                Text {
+                    text: root.prompt-install-content;
+                    color: white;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    font-weight: 500;
+                    font-size:13px;
+                }
+                Button {
+                    text: "Close";
+                    enabled: root.prompt-install-button-enabled;
+                    width: Math.max(self.preferred-width, 320px);
+                    clicked => {
+                        root.prompt-install-visible = false;
                     }
                 }
             }

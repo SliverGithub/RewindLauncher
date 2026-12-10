@@ -17,6 +17,7 @@ use std::{
 use mlua::Lua;
 use rfd::FileDialog;
 use serde::Deserialize;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use walkdir::WalkDir;
 use zip::ZipArchive;
@@ -110,7 +111,10 @@ fn load_game(zip_path: &Path) -> Option<gamedata> {
         .and_then(|internal| {
             let mut bytes = Vec::new();
             zip.by_name(&internal).ok()?.read_to_end(&mut bytes).ok()?;
-            let decoded = image::load_from_memory(&bytes).ok()?.to_rgba8();
+            let decoded = image::load_from_memory(&bytes)
+                .ok()?
+                .thumbnail(128, 128)
+                .to_rgba8();
             let (width, height) = decoded.dimensions();
             Some(Image::from_rgba8(
                 SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(decoded.as_raw(), width, height),
@@ -291,6 +295,152 @@ fn update_packages(sources: &[PathBuf]) -> Vec<(usize, PathBuf)> {
         }
     }
     updated
+}
+
+/// Outcome of installing a package file.
+enum Install {
+    Installed(PathBuf),
+    /// A different package already carries the same game name.
+    NameTaken {
+        name: String,
+        installed: i32,
+        dropped: i32,
+    },
+}
+
+/// Copies `src` into `root` when it is a real package: a zip whose `meta.yaml`
+/// parses, names the game and carries a version (same rule as `package_version`).
+/// A newer version replaces the newest installed copy; same or older reports
+/// `NameTaken` and writes nothing (the source file itself is not a clash).
+fn install_package(src: &Path, root: &Path) -> Result<Install, String> {
+    let meta =
+        read_meta(src).ok_or_else(|| format!("{} is not a Rewind package", src.display()))?;
+    let name = meta.name.ok_or("package meta.yaml has no name")?;
+    let version = meta.version.ok_or("package meta.yaml has no version")?;
+
+    let file: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " .-_()".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dest = root.join(format!("{}.zip", file.trim()));
+
+    let existing = WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_type().is_file()
+                && e.path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                && e.path() != src
+        })
+        .filter_map(|e| {
+            let meta = read_meta(e.path())?;
+            (meta.name.as_deref() == Some(name.as_str()))
+                .then(|| (e.into_path(), meta.version.unwrap_or_default()))
+        })
+        .max_by_key(|(_, installed)| *installed);
+    let dest = match existing {
+        Some((_, installed)) if version <= installed => {
+            return Ok(Install::NameTaken {
+                name,
+                installed,
+                dropped: version,
+            });
+        }
+        Some((path, _)) => path,
+        None if dest.exists() => {
+            return Err(format!(
+                "{} is already used by a package with another name",
+                dest.display()
+            ));
+        }
+        None => dest,
+    };
+    let part = dest.with_extension("zip.part");
+    let saved = File::open(src)
+        .and_then(|mut from| {
+            let mut to = File::create(&part)?;
+            std::io::copy(&mut from, &mut to)?;
+            to.sync_all()
+        })
+        .and_then(|_| {
+            if dest.exists() {
+                replace_zip(&dest, &part)
+            } else {
+                std::fs::rename(&part, &dest)
+            }
+        });
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    saved.map_err(|e| format!("copying {}: {e}", src.display()))?;
+    sync_dir(root);
+    Ok(Install::Installed(dest))
+}
+
+/// Installs `src` on a worker thread and reports the outcome in the install popup,
+/// appending a successful install to the game list.
+fn start_install(ui: &AppWindow, root: PathBuf, sources: Arc<Mutex<Vec<PathBuf>>>, src: PathBuf) {
+    ui.set_prompt_install_title("Installing package".into());
+    ui.set_prompt_install_content(
+        src.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()
+            .into(),
+    );
+    ui.set_prompt_install_button_enabled(false);
+    ui.set_prompt_install_visible(true);
+
+    let ui_handle = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = install_package(&src, &root);
+        let _ = ui_handle.upgrade_in_event_loop(move |ui| {
+            let (title, content) = match &result {
+                Ok(Install::Installed(path)) => {
+                    let mut console_name = path.display().to_string();
+                    if let Some(game) = load_game(path) {
+                        console_name = format!("{} v{}", game.name, game.version);
+                        let mut sources = sources.lock().unwrap();
+                        match sources.iter().position(|p| p == path) {
+                            Some(row) => ui.get_games().set_row_data(row, game),
+                            None => {
+                                let _ = ui.get_games().push_row(game);
+                                sources.push(path.clone());
+                            }
+                        }
+                    }
+                    (
+                        "Package installed".to_string(),
+                        format!("{console_name} is ready to use."),
+                    )
+                }
+                Ok(Install::NameTaken {
+                    name,
+                    installed,
+                    dropped,
+                }) => (
+                    "Package already installed".to_string(),
+                    format!(
+                        "{name} (v{installed}) is already installed, you dropped v{dropped}.\nIf you want to duplicate, install manualy,\nreffer to the README"
+                    ),
+                ),
+                Err(e) => ("Could not install package".to_string(), e.clone()),
+            };
+            ui.set_prompt_install_title(title.as_str().into());
+            ui.set_prompt_install_content(content.as_str().into());
+            ui.set_prompt_install_button_enabled(true);
+            ui.set_prompt_install_visible(true);
+        });
+    });
 }
 
 /// Where a running `prompt` waits for the Slint popup to report a click.
@@ -494,12 +644,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let dir = games_dir()?;
     recover_packages(&dir);
     let found = scan_folder(&dir);
-    let sources = Rc::new(
+    let sources = Arc::new(Mutex::new(
         found
             .iter()
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>(),
-    );
+    ));
     let games = Rc::new(VecModel::from(
         found.into_iter().map(|(_, game)| game).collect::<Vec<_>>(),
     ));
@@ -515,7 +665,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui_handle = ui.as_weak();
 
     let update_ui = ui_handle.clone();
-    let update_sources = (*sources).clone();
+    let update_sources = sources.lock().unwrap().clone();
     std::thread::spawn(move || {
         for (row, path) in update_packages(&update_sources) {
             let update_ui = update_ui.clone();
@@ -527,21 +677,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
     ui.on_game_selected(|idx| eprintln!("game-selected {idx}"));
+    let patch_ui = ui_handle.clone();
+    let patch_sources = sources.clone();
     ui.on_patch_clicked(move |idx| {
         if busy.swap(true, Ordering::SeqCst) {
             return;
         }
         let idx = idx as usize;
-        let (Some(game), Some(zip)) = (games.row_data(idx), sources.get(idx).cloned()) else {
+        let (Some(game), Some(zip)) = (
+            games.row_data(idx),
+            patch_sources.lock().unwrap().get(idx).cloned(),
+        ) else {
             busy.store(false, Ordering::SeqCst);
             return;
         };
         let name = game.name.to_string();
         let script = game.script.to_string();
-        if let Some(ui) = ui_handle.upgrade() {
+        if let Some(ui) = patch_ui.upgrade() {
             ui.set_patching(true);
         }
-        let ui_handle = ui_handle.clone();
+        let ui_handle = patch_ui.clone();
         let pending_prompt = pending_prompt.clone();
         let busy = busy.clone();
         std::thread::spawn(move || {
@@ -554,6 +709,35 @@ fn main() -> Result<(), Box<dyn Error>> {
             });
             busy.store(false, Ordering::SeqCst);
         });
+    });
+
+    let drop_ui = ui_handle.clone();
+    let drop_root = dir.clone();
+    let drop_sources = sources.clone();
+    // The winit backend does not forward OS drops to Slint DropAreas, so listen to
+    // the window's own winit events instead.
+    ui.window().on_winit_window_event(move |_, event| {
+        if let winit::event::WindowEvent::DroppedFile(path) = event
+            && let Some(ui) = drop_ui.upgrade()
+        {
+            start_install(&ui, drop_root.clone(), drop_sources.clone(), path.clone());
+        }
+        EventResult::Propagate
+    });
+
+    let pick_ui = ui_handle.clone();
+    let pick_root = dir.clone();
+    let pick_sources = sources.clone();
+    ui.on_pick_package(move || {
+        let Some(path) = FileDialog::new()
+            .add_filter("Rewind package", &["zip"])
+            .pick_file()
+        else {
+            return;
+        };
+        if let Some(ui) = pick_ui.upgrade() {
+            start_install(&ui, pick_root.clone(), pick_sources.clone(), path);
+        }
     });
 
     ui.run()?;
@@ -582,7 +766,7 @@ mod tests {
     fn example_package() {
         let meta: Meta =
             rust_yaml::from_str(include_str!("../../ExamplePackage/Package/meta.yaml")).unwrap();
-        assert_eq!(meta.name.as_deref(), Some("Not GTA6"));
+        assert_eq!(meta.name.as_deref(), Some("Test Package"));
         assert_eq!(
             rows(&meta),
             [
@@ -632,6 +816,58 @@ mod tests {
         std::fs::write(&path, &buf[..buf.len() / 2]).unwrap();
         assert_eq!(package_version(&path, "Game"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installs_valid_package_once() {
+        use std::io::{Cursor, Write};
+
+        fn package(dir: &Path, file: &str, meta: &str) -> PathBuf {
+            let mut buf = Vec::new();
+            {
+                let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+                w.start_file("meta.yaml", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                write!(w, "{meta}").unwrap();
+                w.finish().unwrap();
+            }
+            let path = dir.join(file);
+            std::fs::write(&path, &buf).unwrap();
+            path
+        }
+
+        let root = temp_dir("install");
+        let games = root.join("games");
+        std::fs::create_dir(&games).unwrap();
+
+        let src = package(&root, "drop.zip", "name: Game\nversion: 2\n");
+        assert!(matches!(
+            install_package(&src, &games),
+            Ok(Install::Installed(_))
+        ));
+        assert!(games.join("Game.zip").exists());
+
+        // same game name from another file is refused with both versions
+        let other = package(&root, "other.zip", "name: Game\nversion: 3\n");
+        assert!(matches!(
+            install_package(&other, &games),
+            Ok(Install::NameTaken {
+                installed: 2,
+                dropped: 3,
+                ..
+            })
+        ));
+        assert!(!games.join("Game.zip.part").exists());
+
+        // a package without a version is not a valid package
+        let unversioned = package(&root, "plain.zip", "name: Other\n");
+        assert!(install_package(&unversioned, &games).is_err());
+
+        // a non-package is rejected
+        std::fs::write(root.join("junk.zip"), b"nope").unwrap();
+        assert!(install_package(&root.join("junk.zip"), &games).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
