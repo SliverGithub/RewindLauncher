@@ -44,6 +44,9 @@ export component AppWindow inherits Window {
     in-out property <string> prompt-install-title: "";
     in-out property <string> prompt-install-content: "";
     in-out property <bool> prompt-install-button-enabled: false;
+    in property <[int]> shown;
+    in-out property <string> query;
+    callback search();
     // Page 1: Game list, built once for both layouts. Resizing only changes its
     // width, so rows, icons and scroll position are reused, never regenerated.
     Rectangle {
@@ -58,6 +61,11 @@ export component AppWindow inherits Window {
                     height: 30px;
                     width: parent.width - 55px;
                     placeholder-text: "Search";
+                    text <=> root.query;
+                    edited => {
+                        list.viewport-y = 0px;
+                        root.search();
+                    }
                 }
                 Rectangle { //spacer
                     width: 5px;
@@ -82,8 +90,9 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            ListView {
-                for game[idx] in root.games: Rectangle {
+            list := ListView {
+                for idx in root.shown: Rectangle {
+                property <gamedata> game: root.games[idx];
                 height: is-big ? 40px : 60px;
                 // width: parent.width;
                 // background: #ff0000;// It's dangerous to debug this code alone. Take this
@@ -119,13 +128,15 @@ export component AppWindow inherits Window {
                             }
                             VerticalLayout {
                                 alignment: center;
+                                padding-top: 4px;
                                 Text {
                                     vertical-alignment: is-big? center: top;
                                     text: game.name;
                                     max-lines: 1;
                                     wrap: char-wrap;
                                     overflow: elide;
-                                    font-weight: is-big ? 400 : 700;
+                                    font-weight: is-big ? 500 : 700;
+                                    font-size: 14px;
                                 }
                                 if !is-big: Text {
                                     text: game.publisher + " - " + (game.version == 0 ? "Unknown Version" : "v" + game.version);

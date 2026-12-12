@@ -22,6 +22,11 @@ use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use walkdir::WalkDir;
 use zip::ZipArchive;
 
+use nucleo_matcher::{
+    Config, Matcher, Utf32Str,
+    pattern::{CaseMatching, Normalization, Pattern},
+};
+
 slint::include_modules!();
 
 #[derive(Default, Deserialize)]
@@ -145,6 +150,22 @@ fn scan_folder(root: &Path) -> Vec<(PathBuf, gamedata)> {
         })
         .filter_map(|e| load_game(e.path()).map(|game| (e.path().to_path_buf(), game)))
         .collect()
+}
+
+fn filter_games(ui: &AppWindow, matcher: &mut Matcher, shown: &VecModel<i32>) {
+    let pattern = Pattern::parse(&ui.get_query(), CaseMatching::Ignore, Normalization::Smart);
+    let mut buf = Vec::new();
+    let mut hits = ui
+        .get_games()
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, game)| {
+            let score = pattern.score(Utf32Str::new(&game.name, &mut buf), matcher)?;
+            Some((score, game.name.to_lowercase(), idx as i32))
+        })
+        .collect::<Vec<_>>();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    shown.set_vec(hits.into_iter().map(|hit| hit.2).collect::<Vec<_>>());
 }
 
 /// `$XDG_DATA_HOME/Rewind` (default `~/.local/share/Rewind`), created if missing
@@ -654,6 +675,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         found.into_iter().map(|(_, game)| game).collect::<Vec<_>>(),
     ));
     ui.set_games(ModelRc::from(games.clone()));
+    let shown = Rc::new(VecModel::<i32>::default());
+    ui.set_shown(ModelRc::from(shown.clone()));
+    let mut matcher = Matcher::new(Config::DEFAULT);
+    let search_ui = ui.as_weak();
+    ui.on_search(move || {
+        if let Some(ui) = search_ui.upgrade() {
+            filter_games(&ui, &mut matcher, &shown);
+        }
+    });
+    ui.invoke_search();
     let busy = Arc::new(AtomicBool::new(false));
     let pending_prompt: PromptAnswer = Arc::default();
     let prompt_answer = pending_prompt.clone();
