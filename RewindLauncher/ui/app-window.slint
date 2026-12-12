@@ -46,7 +46,10 @@ export component AppWindow inherits Window {
     in-out property <bool> prompt-install-button-enabled: false;
     in property <[int]> shown;
     in-out property <string> query;
+    in-out property <bool> settings-visible;
     callback search();
+    property <bool> search-active: root.query.character-count > 0 ;
+    property <bool> details-empty: selected-index == 1 ;
     // Page 1: Game list, built once for both layouts. Resizing only changes its
     // width, so rows, icons and scroll position are reused, never regenerated.
     Rectangle {
@@ -59,7 +62,7 @@ export component AppWindow inherits Window {
                 x: 30px;
                 LineEdit {
                     height: 30px;
-                    width: parent.width - 55px;
+                    width: !search-active ? parent.width - 90px: parent.width;
                     placeholder-text: "Search";
                     text <=> root.query;
                     edited => {
@@ -67,11 +70,11 @@ export component AppWindow inherits Window {
                         root.search();
                     }
                 }
-                Rectangle { //spacer
+                if !search-active: Rectangle { //spacer
                     width: 5px;
                     height: 30px;
                 }
-                Rectangle {
+                if !search-active: Rectangle {
                     width: 30px;
                     height: 30px;
                     background: Palette.control-background;
@@ -84,6 +87,28 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                             horizontal-alignment: center;
                             text: "+";
+                            font-weight: 700;
+                            font-size: 16px;
+                        }
+                    }
+                }
+                if !search-active: Rectangle {
+                    width: 5px;
+                    height: 30px;
+                }
+                if !search-active: Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    background: Palette.control-background;
+                    border-radius: 4px;
+                    TouchArea {
+                        clicked =>{
+                            settings-visible = true;
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            text: "⚙";
                             font-weight: 700;
                             font-size: 16px;
                         }
@@ -164,6 +189,9 @@ export component AppWindow inherits Window {
     }
 
     // Page 2: Selected game full info, beside the list on wide windows
+    if details-empty: Text{
+        text: "Pick a game from the list to get started!";
+    }
     Rectangle {
             x: root.is-big ? 340px : 0px;
             width: root.is-big ? root.width - 340px : root.width;
@@ -295,7 +323,7 @@ export component AppWindow inherits Window {
             height: 400px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: #202020;
+            background: Palette.background;
             border-radius: 8px;
             VerticalBox {
                 padding: 16px;
@@ -303,14 +331,12 @@ export component AppWindow inherits Window {
                 alignment: start;
                 Text {
                     text: root.prompt-title;
-                    color: white;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     font-weight: 600;
                 }
                 Text {
                     text: root.prompt-content;
-                    color: white;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     font-weight: 500;
@@ -353,7 +379,7 @@ export component AppWindow inherits Window {
                         }
                         Text {
                             text: step.name;
-                            color: step.state == 0 ? #888888 : white;
+                            color: step.state == 0 ? #888888 : Palette.foreground;
                             vertical-alignment: center;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -382,7 +408,7 @@ export component AppWindow inherits Window {
             height: self.preferred-height;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: #202020;
+            background: Palette.background;
             border-radius: 8px;
             VerticalBox {
                 padding: 16px;
@@ -390,7 +416,6 @@ export component AppWindow inherits Window {
                 alignment: space-between;
                 Text {
                     text: root.prompt-install-title;
-                    color: white;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     font-weight: 700;
@@ -398,7 +423,6 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: root.prompt-install-content;
-                    color: white;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                     font-weight: 500;
@@ -415,4 +439,58 @@ export component AppWindow inherits Window {
             }
         }
     }
+    if root.settings-visible: Rectangle{
+        width: root.width;
+        height: root.height;
+        background: #00000080;
+        TouchArea { clicked => {} }
+        Rectangle {
+            width: self.preferred-width;
+            // height: 400px;
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #202020;
+            border-radius: 8px;
+            VerticalBox {
+                padding: 16px;
+                spacing: 12px;
+                alignment: space-between;
+                Text {
+                    text: "Settings";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    font-weight: 700;
+                    font-size: 20px;
+                }
+                HorizontalLayout {
+                    Text {
+                        text: "Dark Mode";
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        vertical-alignment: center; 
+                        font-weight: 500;
+                        font-size:13px;
+                    }
+                    Button {
+                        text: Palette.color-scheme == ColorScheme.dark? "On": "Off";
+                        clicked => {
+                            Palette.color-scheme = Palette.color-scheme == ColorScheme.dark
+                            ? ColorScheme.light
+                            : ColorScheme.dark;
+                        }
+                    }
+                    
+                }
+                Button {
+                    text: "Close";
+                    width: Math.max(self.preferred-width, 320px);
+                    clicked => {
+                        root.settings-visible = false;
+                    }
+                }
+            }
+        }
+    }
+
 }
